@@ -134,24 +134,49 @@ private struct IntroPage<Art: View>: View {
     let message: String
     @ViewBuilder var art: () -> Art
 
+    /// Compact height = the outer display (or a phone) turned sideways. The
+    /// art moves beside the words so nothing gets cut off.
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
     var body: some View {
-        VStack(spacing: 22) {
-            Spacer(minLength: 8)
-            art()
-                .frame(height: 300)
-                .frame(maxWidth: .infinity)
-            VStack(spacing: 10) {
-                Text(title)
-                    .font(.workshop(28, weight: .bold))
-                    .multilineTextAlignment(.center)
-                Text(message)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+        ScrollView {
+            Group {
+                if verticalSizeClass == .compact {
+                    HStack(spacing: 24) {
+                        art()
+                            .scaleEffect(0.72)
+                            .frame(width: 280, height: 220)
+                        words
+                    }
+                    .padding(.horizontal, 24)
+                } else {
+                    VStack(spacing: 22) {
+                        art()
+                            .frame(height: 300)
+                            .frame(maxWidth: .infinity)
+                        words
+                            .padding(.horizontal, 28)
+                    }
+                }
             }
-            .padding(.horizontal, 28)
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+        }
+        // Centered when it fits, scrollable when the text is large.
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private var words: some View {
+        VStack(spacing: 10) {
+            Text(title)
+                .font(.workshop(28, weight: .bold))
+                .multilineTextAlignment(.center)
+            Text(message)
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

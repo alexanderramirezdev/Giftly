@@ -84,7 +84,9 @@ struct PersonDetailView: View {
                         Label("Edit \(person.firstName)", systemImage: "pencil")
                     }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    // Titled: on iPhone Duo the bar can go vertical or
+                    // overflow, and the system shows the title there.
+                    Label("More", systemImage: "ellipsis")
                 }
             }
         }

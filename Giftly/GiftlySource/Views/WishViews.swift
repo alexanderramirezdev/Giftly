@@ -301,7 +301,7 @@ struct ProductResultRow: View {
             ProductThumbnail(urlString: product.imageURL ?? "", size: 52)
             VStack(alignment: .leading, spacing: 2) {
                 Text(product.title).font(.subheadline).lineLimit(2).foregroundStyle(.primary)
-                Text(product.retailer).font(.caption).foregroundStyle(.secondary)
+                Text(product.retailer).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
             Text(formattedPrice).font(.headline.monospacedDigit()).foregroundStyle(.primary)
@@ -364,12 +364,12 @@ struct WishDetailView: View {
                 if !wish.cleanedQuery.isEmpty,
                    wish.cleanedQuery.caseInsensitiveCompare(wish.rawText) != .orderedSame {
                     Text("Searched for: \(wish.cleanedQuery)")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
                 if !wish.detailsRaw.isEmpty,
                    !wish.rawText.lowercased().contains(wish.detailsRaw.lowercased()) {
                     Label(wish.detailsRaw, systemImage: "tag")
-                        .font(.caption).foregroundStyle(GiftlyTheme.evergreen)
+                        .font(.subheadline).foregroundStyle(GiftlyTheme.evergreen)
                 }
             } header: {
                 Text("Wish")

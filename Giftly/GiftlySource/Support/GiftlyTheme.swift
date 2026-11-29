@@ -63,19 +63,17 @@ struct GiftlyCard<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             // Tinted with the card color so text always has a solid, readable
             // surface; the glass edges still catch the scene behind.
-            .glassEffect(.regular.tint(GiftlyTheme.card.opacity(0.85)),
+            .glassEffect(.regular.tint(GiftlyTheme.card.opacity(0.92)),
                          in: RoundedRectangle(cornerRadius: GiftlyTheme.cardRadius, style: .continuous))
     }
 }
 
 extension GiftlyTheme {
-    /// Row background for lists and forms: frosted, so the scene and the
-    /// seasonal wash read through instead of a solid sheet.
+    /// Row background for lists and forms. Solid card color: the living
+    /// scene is on home only now, and a solid row gives text full contrast.
+    /// (Name kept so every list picks it up without edits.)
     static var glassRow: some View {
-        ZStack {
-            Rectangle().fill(.thinMaterial)
-            GiftlyTheme.card.opacity(0.82)
-        }
+        GiftlyTheme.card
     }
 }
 
@@ -91,8 +89,8 @@ struct GiftlySectionHeader: View {
             if let systemImage { Image(systemName: systemImage) }
             Text(title)
         }
-        .font(.subheadline.weight(.bold))
-        .foregroundStyle(tint.opacity(0.85))
+        .font(.headline)
+        .foregroundStyle(tint)
         .textCase(nil)
         // A soft halo keeps headers readable over the moving scene.
         .shadow(color: GiftlyTheme.background.opacity(0.9), radius: 3)

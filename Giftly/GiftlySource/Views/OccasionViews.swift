@@ -18,6 +18,7 @@ struct OccasionDetailView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.homeItemDeleted) private var homeItemDeleted
     @State private var showingAddWish = false
     @State private var showingEdit = false
     @State private var confirmingDelete = false
@@ -96,9 +97,6 @@ struct OccasionDetailView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        // The event's own scene (balloons, hearts, caps, lights), with
-        // confetti on the day itself.
-        .background(OccasionScene(kind: occasion.kind, isToday: occasion.daysUntilNext == 0))
         .giftlyBackground()
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: occasion.wishCount)
         .animation(.default, value: occasion.sortedWishesPicked)
@@ -147,6 +145,9 @@ extension OccasionDetailView {
     fileprivate func deleteOccasion() {
         let doomed = occasion
         Haptics.success()
+        // On an open Duo this screen is the right column, not a pushed page,
+        // so home clears its selection; when pushed, dismiss pops it.
+        homeItemDeleted(doomed.persistentModelID)
         dismiss()
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(350))
@@ -203,7 +204,7 @@ struct WishRow: View {
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(wish.rawText).font(.body.weight(.medium)).lineLimit(1)
+                Text(wish.rawText).font(.body.weight(.medium)).lineLimit(2)
                 subtitle
             }
             Spacer()
@@ -216,19 +217,19 @@ struct WishRow: View {
         case .matched, .bought:
             if let m = wish.chosenMatch {
                 Text("\(m.retailer) · \(m.formattedPrice)")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
             } else {
-                Text(wish.status.display).font(.caption).foregroundStyle(.secondary)
+                Text(wish.status.display).font(.subheadline).foregroundStyle(.secondary)
             }
         case .finding:
             Text("\(Workshop.elfName) is checking the shelves…")
-                .font(.caption).foregroundStyle(.tint)
+                .font(.subheadline).foregroundStyle(.tint)
         case .notFound:
             Text(notFoundLine)
-                .font(.caption).foregroundStyle(.orange)
+                .font(.subheadline).foregroundStyle(.orange)
         case .idea:
             Text(wish.statusNote.isEmpty ? "Idea" : wish.statusNote)
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.subheadline).foregroundStyle(.secondary)
                 .lineLimit(2)
         }
     }

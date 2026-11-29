@@ -90,7 +90,7 @@ private struct PastEventRow: View {
                 .opacity(0.8)
             VStack(alignment: .leading, spacing: 2) {
                 Text(occasion.title).font(.body.weight(.semibold))
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 2)

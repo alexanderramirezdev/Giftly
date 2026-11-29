@@ -154,7 +154,7 @@ struct SettingsView: View {
                     .background(Circle().fill(color))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).foregroundStyle(.primary)
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if selected {

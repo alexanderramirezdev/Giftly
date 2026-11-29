@@ -2,19 +2,51 @@
 //  ParentHomeView.swift
 //  Giftly
 //
-//  The parent's main screen: people + upcoming occasions sorted by date,
-//  plus the "Ideas" entry. iPad gets NavigationSplitView; iPhone gets a
-//  stack — size-class driven so it adapts without a rebuild.
+//  The parent's main screen: Pip's greeting, one Add button, Coming Up and
+//  People. Built as a NavigationSplitView for iPhone Duo: open (regular
+//  width) the list sits left and the picked person or occasion right;
+//  folded or in Split View (compact) it collapses into one stack. Size class
+//  only, never device or orientation checks.
 //
 
 import SwiftUI
 import SwiftData
 
+/// What the right hand column shows when the Duo is open (or what's pushed
+/// when it's folded).
+enum HomeRoute: Hashable {
+    case occasion(Occasion)
+    case person(Person)
+    case past
+}
+
+/// Detail screens call this before deleting what they show, so home can
+/// clear the selection instead of showing a deleted item. Wrapped in an
+/// Equatable struct: a bare closure in the environment can't be compared,
+/// so SwiftUI would refresh every screen under it on each update.
+struct HomeItemDeletedAction: Equatable {
+    var handler: (PersistentIdentifier) -> Void = { _ in }
+
+    func callAsFunction(_ id: PersistentIdentifier) { handler(id) }
+
+    // The handler only clears home's selection; any two are interchangeable.
+    static func == (lhs: Self, rhs: Self) -> Bool { true }
+}
+
+extension EnvironmentValues {
+    @Entry var homeItemDeleted = HomeItemDeletedAction()
+}
+
 struct ParentHomeView: View {
     let onLock: () -> Void
 
     @Environment(\.modelContext) private var context
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Query(sort: \Person.name) private var people: [Person]
+
+    @State private var selection: HomeRoute?
+    @State private var compactColumn: NavigationSplitViewColumn = .sidebar
+    @State private var pendingDelete: HomeRoute?
 
     @State private var showingQuickAdd = false
     @State private var showingContactPicker = false
@@ -22,212 +54,268 @@ struct ParentHomeView: View {
     @State private var showingTexts = false
     @State private var showingSettings = false
     @State private var showingNewPerson = false
-    @State private var ideasPerson: Person?
     @State private var banner: String?
 
-    // The body is split into small pieces on purpose: one giant expression
-    // made the Swift type checker time out.
+    // Size class drives everything: folded (and in Split View) the two
+    // columns collapse into one stack; open, they sit side by side. No
+    // device, orientation or screen checks, as Apple asks for iPhone Duo.
     var body: some View {
-        NavigationStack {
-            screen
+        NavigationSplitView(preferredCompactColumn: $compactColumn) {
+            sidebar
                 .navigationTitle("Pip")
                 .toolbar { toolbarContent }
-                .sheet(isPresented: $showingQuickAdd) { QuickAddWishView() }
-                .sheet(isPresented: $showingScan) { ScanListView() }
-                .sheet(isPresented: $showingTexts) { ScanListView(source: .texts) }
-                .sheet(isPresented: $showingSettings) { SettingsView() }
-                .sheet(isPresented: $showingNewPerson) { PersonEditView(person: nil) }
-                .sheet(item: $ideasPerson) { person in GiftIdeasView(person: person) }
-                .background(contactPicker)
-                .overlay(alignment: .top) { bannerView }
+                .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 400)
+        } detail: {
+            NavigationStack {
+                detail
+            }
+            // A new selection starts a fresh stack on the right.
+            .id(selection)
+            .environment(\.homeItemDeleted, HomeItemDeletedAction(handler: clearSelection(ifShowing:)))
+        }
+        .navigationSplitViewStyle(.balanced)
+        .sheet(isPresented: $showingQuickAdd) { QuickAddWishView() }
+        .sheet(isPresented: $showingScan) { ScanListView() }
+        .sheet(isPresented: $showingTexts) { ScanListView(source: .texts) }
+        .sheet(isPresented: $showingSettings) { SettingsView() }
+        .sheet(isPresented: $showingNewPerson) { PersonEditView(person: nil) }
+        .background(contactPicker)
+        .overlay(alignment: .top) { bannerView }
+        .confirmationDialog(deleteTitle, isPresented: deleteDialogShown, titleVisibility: .visible) {
+            Button("Delete", role: .destructive, action: confirmDelete)
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+        } message: {
+            Text(deleteMessage)
+        }
+        .onAppear(perform: selectDefaultIfRoomy)
+        .onChange(of: horizontalSizeClass) { _, _ in selectDefaultIfRoomy() }
+    }
+
+    // MARK: Sidebar (home)
+
+    @ViewBuilder
+    private var sidebar: some View {
+        if people.isEmpty {
+            HomeEmptyState(onAdd: { showingQuickAdd = true },
+                           onImport: { showingContactPicker = true },
+                           onScan: { showingScan = true })
+                .background(homeScene)
+        } else {
+            homeList
         }
     }
 
-    // MARK: Pieces
+    private var homeList: some View {
+        List(selection: $selection) {
+            Section {
+                PipGreetingRow(next: upcomingOccasions.first)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+                addButton
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+            }
 
-    private var screen: some View {
+            if !upcomingOccasions.isEmpty {
+                Section {
+                    ForEach(upcomingOccasions, id: \.persistentModelID) { occasion in
+                        occasionRow(occasion)
+                    }
+                } header: {
+                    GiftlySectionHeader(title: "Coming Up", systemImage: "calendar")
+                }
+            }
+
+            Section {
+                ForEach(people, id: \.persistentModelID) { person in
+                    personRow(person)
+                }
+            } header: {
+                GiftlySectionHeader(title: "People", systemImage: "person.2")
+            }
+
+            if pastCount > 0 {
+                Section {
+                    pastEventsRow
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(homeScene)
+    }
+
+    /// The living seasonal scene: home only.
+    private var homeScene: some View {
         ZStack {
-            // Warm themed base + living seasonal background.
-            GiftlyTheme.background.ignoresSafeArea()
+            GiftlyTheme.background
             GiftlyAtmosphereView(season: nil, giftFullness: atmosphereFullness)
-                .ignoresSafeArea()
-
-            if people.isEmpty {
-                HomeEmptyState(onAdd: { showingQuickAdd = true },
-                               onImport: { showingContactPicker = true },
-                               onScan: { showingScan = true })
-            } else {
-                ScrollView {
-                    // One glass container so the cards render and blend as a set.
-                    GlassEffectContainer(spacing: 22) {
-                    VStack(spacing: 22) {
-                        PipGreetingRow(next: upcomingOccasions.first,
-                                       onIdeas: { person in ideasPerson = person },
-                                       onScan: { showingScan = true })
-                        addButtons
-                        if !upcomingOccasions.isEmpty { comingUpCard }
-                        peopleCard
-                        if pastCount > 0 { pastEventsLink }
-                    }
-                    }
-                    .padding(.horizontal, GiftlyTheme.gutter)
-                    .padding(.top, 8)
-                    .padding(.bottom, 40)
-                    .frame(maxWidth: 640)
-                    .frame(maxWidth: .infinity)
-                }
-            }
         }
+        .ignoresSafeArea()
     }
 
-    /// The main job, one tap away, with scanning right beside it.
-    private var addButtons: some View {
-        HStack(spacing: 10) {
-            Button {
-                Haptics.tap()
-                showingQuickAdd = true
-            } label: {
-                Label("Add a gift idea", systemImage: "plus")
-            }
-            .buttonStyle(GiftlyPrimaryButtonStyle())
-
-            Menu {
-                Button { showingScan = true } label: {
-                    Label("Scan a paper list", systemImage: "doc.viewfinder")
-                }
-                Button { showingTexts = true } label: {
-                    Label("From a text message", systemImage: "message")
-                }
-            } label: {
-                Image(systemName: "doc.viewfinder")
-                    .font(.title3.weight(.semibold))
-                    .frame(width: 52, height: 50)
-            }
-            .buttonStyle(.bordered)
-            .accessibilityLabel("Scan a list or a text")
-        }
-    }
-
-    private var comingUpCard: some View {
-        let items: [Occasion] = upcomingOccasions
-        return VStack(alignment: .leading, spacing: 10) {
-            GiftlySectionHeader(title: "Coming Up", systemImage: "calendar")
-            GiftlyCard(padding: 6) {
-                VStack(spacing: 0) {
-                    ForEach(items.indices, id: \.self) { idx in
-                        comingUpRow(items[idx], showDivider: idx < items.count - 1)
-                    }
-                }
-            }
-        }
-    }
-
-    private func comingUpRow(_ occasion: Occasion, showDivider: Bool) -> some View {
-        VStack(spacing: 0) {
-            SwipeToDelete(itemName: occasion.title,
-                          detail: "Its gift ideas are deleted too.") {
-                withAnimation { context.delete(occasion) }
-                try? context.save()
-            } content: {
-                NavigationLink {
-                    OccasionDetailView(occasion: occasion)
-                } label: {
-                    UpcomingRow(occasion: occasion)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())   // the whole row is tappable, not just the text
-                }
-                .buttonStyle(.plain)
-            }
-            if showDivider { Divider().padding(.leading, 50) }
-        }
-    }
-
-    private var peopleCard: some View {
-        let everyone: [Person] = people
-        return VStack(alignment: .leading, spacing: 10) {
-            GiftlySectionHeader(title: "People", systemImage: "person.2")
-            GiftlyCard(padding: 6) {
-                VStack(spacing: 0) {
-                    ForEach(everyone.indices, id: \.self) { idx in
-                        personRow(everyone[idx], showDivider: true)
-                    }
-                    addPersonRow
-                }
-            }
-        }
-    }
-
-    private func personRow(_ person: Person, showDivider: Bool) -> some View {
-        VStack(spacing: 0) {
-            SwipeToDelete(itemName: person.firstName,
-                          detail: "Their occasions and gift ideas are deleted too.") {
-                withAnimation { context.delete(person) }
-                try? context.save()
-            } content: {
-                NavigationLink {
-                    PersonDetailView(person: person)
-                } label: {
-                    PersonRow(person: person)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())   // the whole row is tappable, not just the text
-                }
-                .buttonStyle(.plain)
-            }
-            if showDivider { Divider().padding(.leading, 56) }
-        }
-    }
-
-    /// Adding someone new, right in the People card.
-    private var addPersonRow: some View {
+    /// The one big add button. Everything else lives in the + menu.
+    private var addButton: some View {
         Button {
             Haptics.tap()
-            showingNewPerson = true
+            showingQuickAdd = true
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "plus")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.tint)
-                    .frame(width: 40, height: 40)
-                    .background(Circle().fill(.tint.opacity(0.15)))
-                Text("Add Someone")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.tint)
-                Spacer()
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
+            Label("Add a Gift Idea", systemImage: "plus")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GiftlyPrimaryButtonStyle())
+    }
+
+    private func occasionRow(_ occasion: Occasion) -> some View {
+        let route: HomeRoute = .occasion(occasion)
+        return NavigationLink(value: route) {
+            UpcomingRow(occasion: occasion, showsChevron: false)
+                .padding(.vertical, 4)
+        }
+        .listRowBackground(rowBackground(route))
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button {
+                pendingDelete = route
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+            .tint(.red)
+        }
+    }
+
+    private func personRow(_ person: Person) -> some View {
+        let route: HomeRoute = .person(person)
+        return NavigationLink(value: route) {
+            PersonRow(person: person, showsChevron: false)
+                .padding(.vertical, 4)
+        }
+        .listRowBackground(rowBackground(route))
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button {
+                pendingDelete = route
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+            .tint(.red)
+        }
     }
 
     /// Past events live behind one row, not listed out on the home screen.
-    private var pastEventsLink: some View {
+    private var pastEventsRow: some View {
         let count: Int = pastCount
         let noun: String = count == 1 ? "event" : "events"
-        return NavigationLink {
-            PastEventsView()
-        } label: {
-            GiftlyCard(padding: 14) {
-                HStack(spacing: 12) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.title3)
-                        .foregroundStyle(.tint)
-                        .frame(width: 32)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Past Events").font(.body.weight(.semibold)).foregroundStyle(.primary)
-                        Text("\(count) \(noun), with what you gave")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+        return NavigationLink(value: HomeRoute.past) {
+            HStack(spacing: 12) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.title3)
+                    .foregroundStyle(.tint)
+                    .frame(width: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Past Events")
+                        .font(.body.weight(.semibold))
+                    Text("\(count) \(noun), with what you gave")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
-                .contentShape(Rectangle())
             }
+            .padding(.vertical, 4)
         }
-        .buttonStyle(.plain)
+        .listRowBackground(rowBackground(.past))
+    }
+
+    /// Solid rows over the scene so text keeps full contrast. The selected
+    /// row (open Duo) gets a soft brand tint.
+    private func rowBackground(_ route: HomeRoute) -> some View {
+        let isSelected: Bool = selection == route && horizontalSizeClass == .regular
+        return ZStack {
+            GiftlyTheme.card
+            if isSelected { GiftlyTheme.cranberry.opacity(0.14) }
+        }
+    }
+
+    // MARK: Detail (right column)
+
+    @ViewBuilder
+    private var detail: some View {
+        switch selection {
+        case .occasion(let occasion) where !occasion.isDeleted:
+            OccasionDetailView(occasion: occasion)
+        case .person(let person) where !person.isDeleted:
+            PersonDetailView(person: person)
+        case .past:
+            PastEventsView()
+        default:
+            HomeDetailPlaceholder(hasPeople: !people.isEmpty,
+                                  onAdd: { showingQuickAdd = true })
+        }
+    }
+
+    /// Open Duo with nothing picked: show the next occasion instead of a
+    /// blank right side. Folded, nothing is picked for you.
+    private func selectDefaultIfRoomy() {
+        guard horizontalSizeClass == .regular, selection == nil else { return }
+        if let next = upcomingOccasions.first {
+            selection = .occasion(next)
+        } else if let first = people.first {
+            selection = .person(first)
+        }
+    }
+
+    private func clearSelection(ifShowing id: PersistentIdentifier) {
+        switch selection {
+        case .occasion(let occasion) where occasion.persistentModelID == id:
+            selection = nil
+        case .person(let person) where person.persistentModelID == id:
+            selection = nil
+        default:
+            break
+        }
+    }
+
+    // MARK: Deleting from home
+
+    private var deleteDialogShown: Binding<Bool> {
+        Binding(
+            get: { pendingDelete != nil },
+            set: { shown in if !shown { pendingDelete = nil } }
+        )
+    }
+
+    private var deleteTitle: String {
+        switch pendingDelete {
+        case .occasion(let occasion): return "Delete \(occasion.title)?"
+        case .person(let person): return "Delete \(person.firstName)?"
+        default: return "Delete?"
+        }
+    }
+
+    private var deleteMessage: String {
+        switch pendingDelete {
+        case .person: return "Their occasions and gift ideas are deleted too."
+        default: return "Its gift ideas are deleted too."
+        }
+    }
+
+    private func confirmDelete() {
+        guard let route = pendingDelete else { return }
+        pendingDelete = nil
+        switch route {
+        case .occasion(let occasion):
+            clearSelection(ifShowing: occasion.persistentModelID)
+            withAnimation { context.delete(occasion) }
+        case .person(let person):
+            // Also let go of any of their occasions that's open on the right.
+            if case .occasion(let open) = selection, open.person == person {
+                selection = nil
+            }
+            clearSelection(ifShowing: person.persistentModelID)
+            withAnimation { context.delete(person) }
+        case .past:
+            return
+        }
+        try? context.save()
+        Haptics.success()
     }
 
     private var pastCount: Int {
@@ -237,6 +325,8 @@ struct ParentHomeView: View {
         }
         return n
     }
+
+    // MARK: Toolbar
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
@@ -265,11 +355,12 @@ struct ParentHomeView: View {
             Button { showingQuickAdd = true } label: {
                 Label("Add a Gift Idea", systemImage: "gift")
             }
+            Divider()
             Button { showingScan = true } label: {
-                Label("Scan a wish list", systemImage: "doc.viewfinder")
+                Label("Scan a Paper List", systemImage: "doc.viewfinder")
             }
             Button { showingTexts = true } label: {
-                Label("From a text message", systemImage: "message")
+                Label("From a Text Message", systemImage: "message")
             }
             Button { showingContactPicker = true } label: {
                 Label("Import from Contacts", systemImage: "person.crop.circle.badge.plus")
@@ -324,10 +415,6 @@ struct ParentHomeView: View {
         return Array(sorted.prefix(5))
     }
 
-    private func deletePeople(_ offsets: IndexSet) {
-        for i in offsets { context.delete(people[i]) }
-    }
-
     private func showBanner(for result: ContactImporter.Result) {
         var parts: [String] = []
         if result.added > 0 {
@@ -354,6 +441,39 @@ struct ParentHomeView: View {
     }
 }
 
+// MARK: - Right column with nothing picked
+
+struct HomeDetailPlaceholder: View {
+    let hasPeople: Bool
+    let onAdd: () -> Void
+
+    var body: some View {
+        VStack(spacing: 16) {
+            ElfView(pose: .idle, size: 96)
+                .accessibilityHidden(true)
+            Text(hasPeople ? "Pick Someone or an Occasion" : "Nothing Here Yet")
+                .font(.workshop(22, weight: .bold))
+                .multilineTextAlignment(.center)
+            Text(hasPeople
+                 ? "Their wishes and prices show up here."
+                 : "Add a gift idea and \(Workshop.elfName) sets up the rest.")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if !hasPeople {
+                Button(action: onAdd) {
+                    Label("Add a Gift Idea", systemImage: "plus")
+                }
+                .buttonStyle(GiftlyPrimaryButtonStyle())
+                .frame(maxWidth: 320)
+            }
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .giftlyBackground()
+    }
+}
+
 // MARK: - Pip's greeting
 
 /// Pip with one short, useful line about what's next. Written from the data
@@ -361,8 +481,6 @@ struct ParentHomeView: View {
 /// stays out of this spot.
 struct PipGreetingRow: View {
     let next: Occasion?
-    var onIdeas: (Person) -> Void = { _ in }
-    var onScan: () -> Void = {}
 
     @Environment(GiftIntelligence.self) private var brain
     @State private var spoken: String?
@@ -372,20 +490,16 @@ struct PipGreetingRow: View {
     private let pipSize: CGFloat = 104
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PipSays(text: spoken ?? template, pose: cheering ? .cheering : pose, elfSize: pipSize) {
-                // Tap Pip and he cheers.
-                Haptics.soft()
-                cheering = true
-                Task {
-                    try? await Task.sleep(for: .seconds(1.6))
-                    cheering = false
-                }
+        PipSays(text: spoken ?? template, pose: cheering ? .cheering : pose, elfSize: pipSize) {
+            // Tap Pip and he cheers.
+            Haptics.soft()
+            cheering = true
+            Task {
+                try? await Task.sleep(for: .seconds(1.6))
+                cheering = false
             }
-            .animation(.easeInOut(duration: 0.35), value: spoken)
-            actionButton
-                .padding(.leading, pipSize + 10)
         }
+        .animation(.easeInOut(duration: 0.35), value: spoken)
         .task(id: template) {
             // The template is correct on its own and shows instantly. Pip's
             // on device rewrite replaces it only if it keeps every fact.
@@ -449,47 +563,6 @@ struct PipGreetingRow: View {
         return .idle
     }
 
-    // MARK: What Pip offers to do
-
-    @ViewBuilder
-    private var actionButton: some View {
-        if let o = next {
-            if o.wishCount == 0, let person = o.person {
-                Button {
-                    Haptics.tap()
-                    onIdeas(person)
-                } label: {
-                    pill("Ideas for \(person.firstName)", icon: "sparkles")
-                }
-                .buttonStyle(.plain)
-            } else if o.boughtCount < o.wishCount {
-                NavigationLink {
-                    OccasionDetailView(occasion: o)
-                } label: {
-                    pill("Open \(o.title)", icon: "arrow.right.circle")
-                }
-                .buttonStyle(.plain)
-            }
-        } else {
-            Button {
-                Haptics.tap()
-                onScan()
-            } label: {
-                pill("Scan a wish list", icon: "doc.viewfinder")
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private func pill(_ title: String, icon: String) -> some View {
-        Label(title, systemImage: icon)
-            .font(.subheadline.weight(.semibold))
-            .lineLimit(1)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(Capsule().fill(GiftlyTheme.cranberry.opacity(0.12)))
-            .foregroundStyle(GiftlyTheme.cranberry)
-    }
 }
 
 // MARK: - Rows
@@ -512,15 +585,15 @@ struct UpcomingRow: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(statusLine)
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(statusColor)
-                    .lineLimit(1)
+                    .lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if occasion.hasBudget {
                 Text(budgetText)
-                    .font(.caption.monospacedDigit().weight(.medium))
+                    .font(.footnote.monospacedDigit().weight(.semibold))
                     .foregroundStyle(pillColor)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -528,7 +601,7 @@ struct UpcomingRow: View {
                     .fixedSize()
             }
             if showsChevron {
-                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
             }
         }
     }
@@ -577,6 +650,8 @@ struct UpcomingRow: View {
 
 struct PersonRow: View {
     let person: Person
+    /// Off inside a List row (the List draws its own chevron).
+    var showsChevron: Bool = true
 
     var body: some View {
         HStack(spacing: 12) {
@@ -584,11 +659,13 @@ struct PersonRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(person.name).font(.body.weight(.semibold)).foregroundStyle(.primary)
                 if !person.relationship.isEmpty {
-                    Text(person.relationship).font(.caption).foregroundStyle(.secondary)
+                    Text(person.relationship).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             Spacer()
-            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+            if showsChevron {
+                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+            }
         }
     }
 

@@ -5,9 +5,7 @@
 //  One warm, inviting background used on EVERY screen so the app feels like a
 //  single cozy space instead of a stack of blank-white sheets. Two intensities:
 //   • .full   — home screen: the warm wash + the living seasonal scene
-//   • .subtle — inner/detail screens: the warm wash + a faint ambient touch
-//               (a soft top glow and a few quiet seasonal symbols), nothing that
-//               competes with content.
+//   • .subtle — every other screen: the warm wash only, still and quiet.
 //
 //  Use via the modifier: `.giftlyBackground()` or `.giftlyBackground(.full, season:)`.
 //
@@ -50,11 +48,10 @@ struct GiftlyBackground: View {
                 startRadius: 0, endRadius: 320
             )
 
-            switch style {
-            case .full:
+            // The living scene is for home only. Every other screen stays a
+            // plain, warm, still background so reading comes first.
+            if style == .full {
                 GiftlyAtmosphereView(season: season, giftFullness: giftFullness)
-            case .subtle:
-                SubtleAmbient(reduceMotion: reduceMotion, season: shownSeason)
             }
         }
         .ignoresSafeArea()

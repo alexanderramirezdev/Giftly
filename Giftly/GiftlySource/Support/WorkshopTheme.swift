@@ -25,9 +25,23 @@ enum Workshop {
 }
 
 extension Font {
-    /// Serif accent type for Pip's lines and workshop moments.
+    /// Serif accent type for Pip's lines and workshop moments. The size picks
+    /// the nearest text style so it grows with the reader's text size setting
+    /// (a fixed point size ignored Dynamic Type).
     static func workshop(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
-        .system(size: size, weight: weight, design: .serif)
+        // Very large display type (the "Pip" wordmark) stays as drawn.
+        if size >= 40 { return .system(size: size, weight: weight, design: .serif) }
+        let style: Font.TextStyle
+        switch size {
+        case ..<14:  style = .footnote
+        case ..<16:  style = .subheadline
+        case ..<18:  style = .body
+        case ..<21:  style = .title3
+        case ..<24:  style = .title2
+        case ..<32:  style = .title
+        default:     style = .largeTitle
+        }
+        return .system(style, design: .serif, weight: weight)
     }
 }
 
